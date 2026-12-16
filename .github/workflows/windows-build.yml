@@ -55,6 +55,10 @@ jobs:
     ## Build
     - name: Build
       run: |
+        if ! command -v unzip &> /dev/null; then
+          choco install unzip -y
+          export PATH="/c/ProgramData/chocolatey/bin:$PATH"
+        fi
         mkdir -p C:/OpenSSL
         .ci/windows-build.sh
       shell: bash
