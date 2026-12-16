@@ -1,5 +1,8 @@
 name: Windows build
 
+permissions:
+  contents: write
+
 on:
   push:
     branches: '*'
@@ -7,6 +10,7 @@ on:
   pull_request:
     types: [opened, reopened, synchronize, edited]
   workflow_dispatch:
+
 
 jobs:
   build:
@@ -110,6 +114,7 @@ jobs:
         }
         $env:PATH = "$wixBin;$env:PATH"
 
+
         @'
         <?xml version="1.0" encoding="UTF-8"?>
         <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
@@ -131,11 +136,14 @@ jobs:
         </Wix>
         '@ | Set-Content -Path product.wxs -Encoding UTF8
 
+
         heat.exe dir release -cg ReleaseFiles -gg -scom -sreg -sfrag -srd -dr INSTALLFOLDER -var var.ReleaseDir -out release_files.wxs
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+
         candle.exe -arch x64 -dReleaseDir=release product.wxs release_files.wxs
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 
         light.exe -sval -out Open-Typer-5.3.0-win64.msi product.wixobj release_files.wixobj
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -144,3 +152,11 @@ jobs:
       with:
         name: Open-Typer-5.3.0-win64-msi
         path: Open-Typer-5.3.0-win64.msi
+    - name: Publish GitHub Release
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: v5.3.0
+        name: Open-Typer v5.3.0
+        files: Open-Typer-5.3.0-win64.msi
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
