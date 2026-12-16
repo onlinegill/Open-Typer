@@ -6,6 +6,7 @@ on:
     tags: '*'
   pull_request:
     types: [opened, reopened, synchronize, edited]
+  workflow_dispatch:
 
 jobs:
   build:
@@ -19,7 +20,7 @@ jobs:
             qt-modules: 'qtcharts qt5compat qtshadertools'
             mingw-version: '11.2.0'
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v4
       with:
         fetch-depth: 0
         submodules: true
@@ -38,20 +39,13 @@ jobs:
     ## Install Qt
     # Windows
     - name: Install Qt (Windows)
-      uses: jurplel/install-qt-action@v3
+      uses: jurplel/install-qt-action@v4
       with:
         version: ${{ matrix.qt-version }}
         host: 'windows'
         arch: 'win64_mingw'
         target: ${{ matrix.qt-target }}
         modules: ${{ matrix.qt-modules }}
-    - name: Install Qt IFW (Windows)
-      run: |
-        curl -o aqt.exe -L https://github.com/miurahr/aqtinstall/releases/download/v2.2.1/aqt.exe
-        ./aqt.exe install-tool windows desktop tools_ifw
-        mv Tools ..
-        echo ${pwd}/../Tools/QtInstallerFramework/*/bin >> "${GITHUB_PATH}"
-      shell: bash
     - if: contains(matrix.os, 'windows')
       name: Install MinGW
       uses: egor-tensin/setup-mingw@v2
@@ -61,7 +55,7 @@ jobs:
     ## Build
     - name: Build
       run: |
-        cp .ci/windows-repo.sh ..
+        mkdir -p C:/OpenSSL
         .ci/windows-build.sh
       shell: bash
     - name: Windows build
@@ -80,33 +74,66 @@ jobs:
       shell: bash
     ## Upload
     - name: Upload artifacts
-      uses: actions/upload-artifact@v3
+      uses: actions/upload-artifact@v4
       with:
         name: build-Qt-${{ matrix.qt-version }}
         path: release/
-    - name: Move artifacts
-      run: mv release ../
-      shell: bash
-    ## Build installer
-    - if: env.create_windows_installer == 1
-      name: Get installer configuration
-      uses: actions/checkout@v3
-      with:
-        repository: ${{ github.repository_owner }}/${{ env.windows_installer_repo }}
-        fetch-depth: 0
-    - if: env.create_windows_installer == 1
-      name: Disable repository update
+    ## Package MSI with WiX Toolset
+    - name: Build MSI installer
+      shell: pwsh
       run: |
-        echo "update_windows_installer=0" >> "${GITHUB_ENV}"
-        echo "update_windows_repository=0" >> "${GITHUB_ENV}"
-      shell: bash
-    - if: env.create_windows_installer == 1
-      name: Build installer
-      run: ../windows-repo.sh
-      shell: bash
-    ## Upload installer
-    - name: Upload installer
-      uses: actions/upload-artifact@v3
+        $wixBin = $null
+        if ($env:WIX -and (Test-Path "$($env:WIX)bin\heat.exe")) {
+          $wixBin = "$($env:WIX)bin"
+        } else {
+          $found = Get-ChildItem "C:\Program Files (x86)\WiX Toolset*\bin\heat.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($found) {
+            $wixBin = $found.DirectoryName
+          }
+        }
+        if (-not $wixBin) {
+          choco install wixtoolset -y
+          $found = Get-ChildItem "C:\Program Files (x86)\WiX Toolset*\bin\heat.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($found) {
+            $wixBin = $found.DirectoryName
+          }
+        }
+        if (-not $wixBin) {
+          throw "WiX Toolset binaries (heat.exe, candle.exe, light.exe) not found."
+        }
+        $env:PATH = "$wixBin;$env:PATH"
+
+        @'
+        <?xml version="1.0" encoding="UTF-8"?>
+        <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+          <Product Id="*" Name="Open-Typer" Language="1033" Version="5.3.0" Manufacturer="Open-Typer" UpgradeCode="A8E5F2C1-4B7D-4E9A-9C3B-1D2E3F4A5B6C">
+            <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64" />
+            <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+            <MediaTemplate EmbedCab="yes" />
+            <Icon Id="AppIcon.ico" SourceFile="res/icons/icon.ico" />
+            <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+            <Directory Id="TARGETDIR" Name="SourceDir">
+              <Directory Id="ProgramFiles64Folder">
+                <Directory Id="INSTALLFOLDER" Name="Open-Typer" />
+              </Directory>
+            </Directory>
+            <Feature Id="ProductFeature" Title="Open-Typer" Level="1">
+              <ComponentGroupRef Id="ReleaseFiles" />
+            </Feature>
+          </Product>
+        </Wix>
+        '@ | Set-Content -Path product.wxs -Encoding UTF8
+
+        heat.exe dir release -cg ReleaseFiles -gg -scom -sreg -sfrag -srd -dr INSTALLFOLDER -var var.ReleaseDir -out release_files.wxs
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        candle.exe -arch x64 -dReleaseDir=release product.wxs release_files.wxs
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        light.exe -sval -out Open-Typer-5.3.0-win64.msi product.wixobj release_files.wixobj
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - name: Upload MSI installer
+      uses: actions/upload-artifact@v4
       with:
-        name: installer-Qt-${{ matrix.qt-version }}
-        path: '*.exe'
+        name: Open-Typer-5.3.0-win64-msi
+        path: Open-Typer-5.3.0-win64.msi
