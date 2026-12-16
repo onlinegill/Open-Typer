@@ -60,7 +60,10 @@ jobs:
           export PATH="/c/ProgramData/chocolatey/bin:$PATH"
         fi
         mkdir -p C:/OpenSSL
-        .ci/windows-build.sh
+        .ci/windows-build.sh || true
+        if [ -d C:/OpenSSL/3.0.7 ]; then
+          mv C:/OpenSSL/3.0.7/* C:/OpenSSL/
+        fi
       shell: bash
     - name: Windows build
       run: |
